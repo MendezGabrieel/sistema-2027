@@ -4,7 +4,7 @@
  * - Todas las rutas son relativas al scope (funciona en GitHub Pages bajo subdirectorio).
  * Para forzar actualización de caché en una nueva versión: cambiar CACHE_VERSION.
  */
-const CACHE_VERSION = 'sistema2027-v1';
+const CACHE_VERSION = 'sistema2027-v2';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {

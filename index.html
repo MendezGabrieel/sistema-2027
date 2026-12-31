@@ -43,13 +43,14 @@
   --muted: #888888;
   --accent: #EAEAEA;
   --accent2: #B0B0B0;
+  --warm: #C9A87C;
   --bar-bg: #262626;
   --hm-none: #1E1E1E;
   --hm0: #2A2A2A;
-  --hm1: #3D3D3D;
-  --hm2: #646464;
-  --hm3: #9A9A9A;
-  --hm4: #DCDCDC;
+  --hm1: #4A3F31;
+  --hm2: #736047;
+  --hm3: #9C8260;
+  --hm4: #D9BB8E;
   --fs-base: 16px;
   --radius: 6px;
   --tap: 44px;
@@ -67,13 +68,14 @@
   --muted: #666666;
   --accent: #111111;
   --accent2: #444444;
+  --warm: #8B6535;
   --bar-bg: #E5E5E5;
   --hm-none: #EEEEEE;
   --hm0: #E2E2E2;
-  --hm1: #C4C4C4;
-  --hm2: #969696;
-  --hm3: #5F5F5F;
-  --hm4: #1F1F1F;
+  --hm1: #DCCDB4;
+  --hm2: #BFA47C;
+  --hm3: #987845;
+  --hm4: #6B4C22;
 }
 [data-font="large"] { --fs-base: 19px; }
 
@@ -225,7 +227,12 @@ input[type="date"], input[type="time"], input[type="month"] { color-scheme: dark
 
 /* Barra de progreso de 3px */
 .bar { height: 3px; background: var(--bar-bg); border-radius: 2px; overflow: hidden; width: 100%; }
-.bar > i { display: block; height: 100%; background: var(--accent2); }
+.bar > i { display: block; height: 100%; background: var(--warm); }
+input[type="checkbox"] { accent-color: var(--warm); }
+.nav button.on { box-shadow: inset 3px 0 0 var(--warm); }
+.card.now { border-color: var(--warm); border-left-width: 4px; }
+.now-block { font-size: 1.5rem; font-weight: 600; }
+.warm { color: var(--warm); }
 
 /* Control segmentado (tabs / filtros) */
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; flex-wrap: wrap; max-width: 100%; }
@@ -241,7 +248,7 @@ input[type="date"], input[type="time"], input[type="month"] { color-scheme: dark
 .chk.inline { width: auto; border-color: transparent; padding: 0 6px; }
 .chk.strike.on .lbl { text-decoration: line-through; }
 .pill { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 20px; background: transparent; color: var(--muted); cursor: pointer; }
-.pill.on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+.pill.on { color: var(--bg); background: var(--warm); border-color: var(--warm); }
 
 /* Números grandes */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
@@ -588,17 +595,23 @@ const StorageService = (() => {
     SCHEMA_VERSION,
     get state() { return state; },
     load() {
-      let parsed = null;
-      try { const raw = adapter.read(); parsed = raw ? JSON.parse(raw) : null; } catch (e) { parsed = null; }
+      let raw = null, parsed = null;
+      try { raw = adapter.read(); parsed = raw ? JSON.parse(raw) : null; } catch (e) { parsed = null; }
       if (parsed && !validate(parsed)) state = migrate(fill(parsed, defaultState()));
       else {
-        if (parsed) { try { localStorage.setItem(KEY + '.corrupt.' + Date.now(), JSON.stringify(parsed)); } catch (e) { /* sin espacio */ } }
         state = defaultState();
-        this.save();
+        let safe = true;
+        if (raw) {
+          try { localStorage.setItem(KEY + '.corrupt.' + Date.now(), raw); toast('No se pudieron leer los datos. Se guardó una copia.'); }
+          catch (e) { safe = false; toast('No se pudieron leer los datos. No se van a sobrescribir.'); }
+        }
+        if (safe) this.save();
+        this.locked = !safe;
       }
       return state;
     },
     save() {
+      if (this.locked) return false;
       try { adapter.write(JSON.stringify(state)); return true; }
       catch (e) { toast('No se pudo guardar (almacenamiento lleno o bloqueado).'); return false; }
     },
@@ -621,7 +634,7 @@ const StorageService = (() => {
       if (!this.save()) { state = prev; return { ok: false, error: 'No se pudo guardar.' }; }
       return { ok: true };
     },
-    reset() { adapter.clear(); state = defaultState(); this.save(); }
+    reset() { this.locked = false; adapter.clear(); state = defaultState(); this.save(); }
   };
 })();
 const S = () => StorageService.state;
@@ -683,15 +696,23 @@ const Habits = {
     return n;
   },
   /** Métricas de un mes 'YYYY-MM' sobre días registrados. */
-  monthStats(ym) {
-    let done = 0, total = 0, sleep = 0, sc = 0, days = 0;
-    for (const date of Object.keys(S().days)) {
-      if (!date.startsWith(ym)) continue;
-      const r = S().days[date]; days++;
-      const c = Habits.dayCounts(r); done += c.done; total += c.total;
-      const m = U.sleepMinutes(r.bed, r.wake); if (m != null) { sleep += m; sc++; }
+  range(from, to) {
+    const t = U.today(), first = Object.keys(S().days).sort()[0];
+    const o = { done: 0, total: 0, sleep: 0, sc: 0, days: 0 };
+    for (let d = from; d <= to; d = U.addDays(d, 1)) {
+      const r = S().days[d];
+      if (r) {
+        const c = Habits.dayCounts(r); o.done += c.done; o.total += c.total; o.days++;
+        const m = U.sleepMinutes(r.bed, r.wake); if (m != null) { o.sleep += m; o.sc++; }
+      } else if (first && d >= first && d < t) {
+        o.total += S().habits.filter((x) => (x.createdAt || '') <= d && (!x.archived || (x.archivedAt || '') > d)).length;
+      }
     }
-    return { pct: total ? Math.round(done / total * 100) : null, sleepAvg: sc ? sleep / sc : null, days };
+    return o;
+  },
+  monthStats(ym) {
+    const o = Habits.range(ym + '-01', ym + '-' + U.pad(U.daysInMonth(ym)));
+    return { pct: o.total ? Math.round(o.done / o.total * 100) : null, sleepAvg: o.sc ? o.sleep / o.sc : null, days: o.days };
   },
   add(name) {
     const id = 'h-' + U.uid();
@@ -704,6 +725,7 @@ const Habits = {
   archive(id) {
     const x = Habits.byId(id); if (!x) return;
     x.archived = true;
+    x.archivedAt = U.today();
     const t = U.today();
     for (const date of Object.keys(S().days)) {
       if (date < t) continue; // pasado: no se toca
@@ -812,6 +834,10 @@ const Finance = {
     const v = UI.finView; return v === 'ARS' ? ['ARS'] : v === 'USD' ? ['USD'] : ['ARS', 'USD'];
   }
 };
+function adjustPiggy(m, delta) {
+  const p = m.piggyId && S().finance.piggies.find((x) => x.id === m.piggyId);
+  if (p) p.current = Math.max(0, Math.round(((p.current || 0) + delta) * 100) / 100);
+}
 const MOV_TYPES = [['income', 'Ingreso'], ['expense', 'Gasto'], ['saving', 'Ahorro']];
 
 /* ---------- Lecturas ---------- */
@@ -921,12 +947,12 @@ Views.hoy = function (root) {
   const next = Cal.upcoming().find(Cal.isCritical);
   const ars = Finance.balance('ARS'), usd = Finance.balance('USD');
   const dd = next ? U.diffDays(t, next.date) : null;
-  root.append(h('div', { class: 'stats' },
+  const statsRow = h('div', { class: 'stats' },
     stat('Racha', st + (st === 1 ? ' día' : ' días'), 'Hábitos clave'),
     stat('Cumplimiento mes', mst.pct == null ? '—' : mst.pct + '%', U.MONTHS[new Date().getMonth()]),
     stat('Próximo crítico', next ? (dd === 0 ? 'Hoy' : dd + ' d') : '—', next ? Cal.label(next) : 'Sin parciales cargados'),
     stat('Saldo ARS', U.money(ars, 'ARS'), usd !== 0 ? U.money(usd, 'USD') : null)
-  ));
+  );
 
   // Entrada rápida + bandeja
   const q = inp({ type: 'text', placeholder: 'Entrada rápida… (Enter para guardar)', 'data-refocus': 'quick', 'aria-label': 'Entrada rápida',
@@ -942,10 +968,10 @@ Views.hoy = function (root) {
     h('summary', null, 'Bandeja (' + pending + ' pendiente' + (pending === 1 ? '' : 's') + ')'),
     inboxList,
     s.inbox.some((i) => i.done) ? h('div', { class: 'row', style: 'margin-top:6px' }, btn('Borrar hechas', () => { s.inbox = s.inbox.filter((i) => !i.done); save(); rerender(); }, 'btn ghost sm')) : null);
-  root.append(card(null, null, h('div', { class: 'quick' }, q, btn('Guardar', addQuick)), det));
+  const quickCard = (card(null, null, h('div', { class: 'quick' }, q, btn('Guardar', addQuick)), det));
 
-  const grid = h('div', { class: 'grid2' });
-  root.append(grid);
+  const top = h('div', { class: 'grid2' }), grid = h('div', { class: 'grid2' });
+  root.append(nowCard(), top, weekCard(), statsRow, grid);
 
   // Focos activos (máx. 3)
   const focos = s.focos.slice(0, 3);
@@ -970,11 +996,13 @@ Views.hoy = function (root) {
   const rec = s.days[t];
   const ids = rec ? Habits.dayIds(rec) : Habits.active().map((x) => x.id);
   const doneN = rec ? ids.filter((id) => rec.habits[id]).length : 0;
-  grid.append(card('Checklist de hoy', h('span', { class: 'small muted num' }, doneN + ' / ' + ids.length),
+  top.append(card('Checklist de hoy', h('span', { class: 'small muted num' }, doneN + ' / ' + ids.length),
     ids.length ? h('div', { class: 'stack' }, ids.map((id) => {
       const hb = Habits.byId(id);
       return check(!!(rec && rec.habits[id]), hb.name + (hb.archived ? ' (archivado)' : ''), () => { Habits.toggle(t, id); rerender(); });
     })) : empty('Sin hábitos activos. Agregalos en Rutina.')));
+
+  top.append(quickCard);
 
   // Próximos 3 eventos
   const up = Cal.upcoming(3);
@@ -984,6 +1012,50 @@ Views.hoy = function (root) {
   // Heatmap anual
   root.append(heatmapCard());
 };
+
+const MODE_NAMES = { sanmiguel: 'San Miguel', jujuy: 'Jujuy', cursada: 'Cursada' };
+function nowAndNext() {
+  const d = new Date(), min = d.getHours() * 60 + d.getMinutes();
+  const rows = S().schedules[S().schedules.mode].filter((r) => U.timeToMin(r.time) != null)
+    .slice().sort((a, b) => U.timeToMin(a.time) - U.timeToMin(b.time));
+  return { now: rows.filter((r) => U.timeToMin(r.time) <= min).pop(), next: rows.find((r) => U.timeToMin(r.time) > min) };
+}
+const nowKey = () => { const x = nowAndNext(); return U.today() + (x.now && x.now.id) + (x.next && x.next.id); };
+function nowCard() {
+  const { now, next } = nowAndNext();
+  const el = card('Ahora · ' + MODE_NAMES[S().schedules.mode], btn('Ver horarios', () => { UI.rutTab = 'horarios'; App.go('rutina'); }, 'btn ghost sm'),
+    h('div', { class: 'now-block' }, now ? now.action || now.block : next ? 'Todavía no arrancó el día' : 'Sin horarios cargados'),
+    now ? h('div', { class: 'muted' }, 'Desde las ' + now.time + ', ' + now.block) : null,
+    next ? h('div', null, h('span', { class: 'warm num' }, 'Después ' + next.time + '  '), next.action || next.block) : null);
+  el.classList.add('now');
+  return el;
+}
+
+function weekCard() {
+  const t = U.today(), from = U.addDays(t, -6);
+  const cur = Habits.range(from, t), prev = Habits.range(U.addDays(t, -13), U.addDays(t, -7));
+  const pct = (r) => r.total ? Math.round(r.done / r.total * 100) : null;
+  const sleep = (r) => r.sc ? r.sleep / r.sc : null;
+  const trains = (a, b) => new Set(S().workouts.filter((w) => w.date >= a && w.date <= b).map((w) => w.date)).size;
+  const spent = (a, b) => S().finance.movements.filter((m) => m.currency === 'ARS' && m.type === 'expense' && m.date >= a && m.date <= b).reduce((x, m) => x + m.amount, 0);
+  const item = (label, a, b, show, unit) => {
+    let diff = 'sin datos previos';
+    if (a != null && b != null) diff = a === b ? 'igual que antes' : (a > b ? '▲ ' : '▼ ') + unit(Math.abs(a - b));
+    return stat(label, a == null ? '—' : show(a), diff);
+  };
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = U.addDays(from, i), r = S().days[d], p = r ? Habits.dayPct(r) || 0 : 0;
+    days.push(h('div', { class: 'stack' }, h('span', { class: 'small muted' }, U.DOW[U.parse(d).getDay()]), bar(p * 100)));
+  }
+  return card('Tu semana (últimos 7 días)', null,
+    h('div', { style: 'display:grid;grid-template-columns:repeat(7,1fr);gap:6px' }, days),
+    h('div', { class: 'stats' },
+      item('Hábitos', pct(cur), pct(prev), (v) => v + '%', (v) => v + ' pts'),
+      item('Sueño promedio', sleep(cur), sleep(prev), U.fmtMin, U.fmtMin),
+      item('Días de entreno', trains(from, t), trains(U.addDays(t, -13), U.addDays(t, -7)), String, String),
+      item('Gastos ARS', spent(from, t), spent(U.addDays(t, -13), U.addDays(t, -7)), (v) => U.money(v, 'ARS'), (v) => U.money(v, 'ARS'))));
+}
 
 function eventRow(e) {
   const dd = U.diffDays(U.today(), e.date);
@@ -1550,12 +1622,12 @@ Views.finanzas = function (root) {
         return h('tr', null,
           h('td', { style: 'width:150px' }, inp({ type: 'date', value: m.date, onChange: (e) => { if (U.isDate(e.target.value)) { m.date = e.target.value; save(); rerender(); } } })),
           h('td', { style: 'min-width:160px' }, textIn(m.concept, (v) => { m.concept = v; save(); })),
-          h('td', { style: 'width:120px' }, sel(MOV_TYPES, m.type, (v) => { m.type = v; if (v !== 'saving' && m.amount < 0) m.amount = -m.amount; save(); rerender(); })),
-          h('td', { style: 'width:90px' }, sel(['ARS', 'USD'], m.currency, (v) => { m.currency = v; save(); rerender(); })),
+          h('td', { style: 'width:120px' }, sel(MOV_TYPES, m.type, (v) => { if (v !== 'saving') { adjustPiggy(m, -m.amount); delete m.piggyId; } m.type = v; if (v !== 'saving' && m.amount < 0) m.amount = -m.amount; save(); rerender(); })),
+          h('td', { style: 'width:90px' }, sel(['ARS', 'USD'], m.currency, (v) => { if (m.piggyId) { toast('Es de un chanchito: borralo y cargalo de nuevo.'); rerender(); return; } m.currency = v; save(); rerender(); })),
           h('td', { style: 'width:140px' }, inp({ type: 'number', min: 0, step: 'any', inputmode: 'decimal', value: Math.abs(m.amount), class: 'input', style: 'text-align:right', title: sign < 0 ? 'Retiro de ahorro' : '',
-            onChange: (e) => { const v = U.num(e.target.value); if (!v || v <= 0) { e.target.value = Math.abs(m.amount); toast('Monto inválido.'); return; } m.amount = sign * Math.round(v * 100) / 100; save(); rerender(); } }),
+            onChange: (e) => { const v = U.num(e.target.value); if (!v || v <= 0) { e.target.value = Math.abs(m.amount); toast('Monto inválido.'); return; } const nv = sign * Math.round(v * 100) / 100; adjustPiggy(m, nv - m.amount); m.amount = nv; save(); rerender(); } }),
             sign < 0 ? h('div', { class: 'small muted' }, 'retiro de ahorro') : null),
-          h('td', { style: 'width:1%' }, delBtn(() => { if (confirm('¿Borrar movimiento?')) { f.movements = f.movements.filter((x) => x !== m); save(); rerender(); } })));
+          h('td', { style: 'width:1%' }, delBtn(() => { if (confirm('¿Borrar movimiento?')) { adjustPiggy(m, -m.amount); f.movements = f.movements.filter((x) => x !== m); save(); rerender(); } })));
       })))) : empty('Sin movimientos este mes.'),
     h('p', { class: 'small muted' }, 'Saldo disponible = Ingresos − Gastos − Ahorros (por moneda). ARS y USD nunca se suman ni se convierten.')));
 };
@@ -1578,7 +1650,7 @@ function piggyCard(p) {
     h('div', { class: 'row', style: 'flex-wrap:nowrap' },
       textIn(p.name, (v) => { p.name = v || 'Chanchito'; save(); }, { class: 'input bare grow', style: 'font-weight:600', 'aria-label': 'Nombre' }),
       h('span', { class: 'tag' }, p.currency),
-      delBtn(() => { if (confirm('¿Eliminar el chanchito "' + p.name + '"? (Los movimientos ya registrados se conservan)')) { f.piggies = f.piggies.filter((x) => x !== p); save(); rerender(); } }, 'Eliminar chanchito')),
+      delBtn(() => { if (confirm('¿Eliminar el chanchito "' + p.name + '"? (La plata vuelve al saldo disponible)')) { const net = f.movements.filter((m) => m.piggyId === p.id).reduce((a, m) => a + m.amount, 0); if (net > 0) f.movements.push({ id: 'm-' + U.uid(), date: U.today(), concept: 'Retiro ← ' + p.name, type: 'saving', currency: p.currency, amount: -net, piggyId: p.id }); f.piggies = f.piggies.filter((x) => x !== p); save(); rerender(); } }, 'Eliminar chanchito')),
     h('div', { class: 'row' },
       h('span', { class: 'num', style: 'font-size:1.3rem;font-weight:600' }, U.money(p.current || 0, p.currency)),
       h('span', { class: 'muted' }, '/'),
@@ -1617,6 +1689,12 @@ const App = {
     const hash = location.hash.replace('#', '');
     if (SECTIONS.some((s) => s.id === hash)) UI.view = hash;
     this.render();
+    let last = nowKey();
+    setInterval(() => {
+      const k = nowKey(), a = document.activeElement;
+      if (k === last || UI.view !== 'hoy' || (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) return;
+      last = k; this.render();
+    }, 30000);
   },
   buildNav() {
     const nav = $('#nav');
